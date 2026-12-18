@@ -58,3 +58,33 @@ test("audio unavailable does not stop the game", () => withDevice(() => {
   const audio=createAudio();assert.doesNotThrow(()=>audio.unlock());assert.doesNotThrow(()=>audio.dispose());
   const game=createBonus();game.start();game.step(1/60);assert.equal(game.hud.phase,"playing");
 }));
+
+test("earned powers freeze movement, double catches, pause and reset",()=>withDevice(()=>{
+ const game=createBonus(); game.start();
+ game.usePower("freeze"); assert.equal(game.hud.freezeTime,0);
+ const base=game.hud.pickups[0];
+ for(let id=1000;id<1020;id++){
+   game.hud.pickups=[{...base,id,kind:"coin",value:10}]; game.tapId(id);
+ }
+ game.usePower("freeze"); game.usePower("double");
+ const target={...base,id:2000,y:34,kind:"coin" as const,value:10};
+ game.hud.pickups=[target]; game.step(.1); assert.equal(target.y,34);
+ game.pause(); game.step(.1); assert.equal(game.hud.doubleTime,7.9); game.resume();
+ const before=game.hud.roundScore, mult=game.hud.multiplier;
+ game.tapId(target.id); assert.equal(game.hud.roundScore-before,20*mult);
+ for(let i=0;i<90;i++)game.step(.1);
+ game.usePower("freeze"); game.usePower("double");
+ assert.ok(game.hud.freezeTime<0 && game.hud.doubleTime<0);
+ game.start(); assert.equal(game.hud.peak,0); assert.equal(game.hud.freezeTime,0);
+}));
+test("stage 15 opens the garden, which requires both diamonds and score even after a nuke",()=>withDevice(()=>{
+ writeSave({stage:15}); const game=createBonus(); game.start();
+ game.hud.nukeReady=true; game.usePower("nuke"); game.step(1);
+ assert.equal(loadSave().stage,16); assert.equal(game.hud.finale,false);
+ for(const [diamonds,score,win] of [[11,12000,false],[12,11999,false],[12,12000,true]] as const){
+   game.start(); game.hud.hitGem=diamonds; game.hud.roundScore=score-800;
+   game.hud.nukeReady=true; game.usePower("nuke"); game.step(1);
+   assert.equal(game.hud.phase,"playing"); game.step(90);
+   assert.equal(game.hud.finale,win); assert.equal(loadSave().stage,16);
+ }
+}));

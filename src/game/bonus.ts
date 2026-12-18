@@ -120,6 +120,9 @@ export type Hud = {
   sparks: Spark[];
   flash: number;
   power: "laser" | "nuke" | null;
+  freezeTime: number;
+  doubleTime: number;
+  peak: number;
   laserReady: boolean;
   nukeReady: boolean;
   catches: number;
@@ -172,6 +175,7 @@ export const STAGES = [
   { name: "Night River", id: "13", need: 9400, spawn: 50 },
   { name: "Night Canal", id: "14", need: 10400, spawn: 50 },
   { name: "Night Blossoms", id: "15", need: 11500, spawn: 50 },
+  { name: "Moonlit Garden", id: "16", need: 12000, spawn: 50 },
 ] as const;
 
 export function stageDef(level: number) {
@@ -182,7 +186,7 @@ export function sceneForLevel(level: number) {
   const place = stageDef(level);
   return {
     name: place.name,
-    bg: `/sprites/stages/${place.id}.jpg?v=trip2`,
+    bg: `/sprites/stages/${place.id === "16" ? "08" : place.id}.jpg?v=trip2`,
     need: place.need,
     spawn: place.spawn,
     trip: 1,
@@ -287,6 +291,7 @@ export function createBonus() {
     sparks: [],
     flash: 0,
     power: null,
+    freezeTime: 0, doubleTime: 0, peak: 0,
     laserReady: false,
     nukeReady: false,
     stanPose: "idle",
@@ -423,7 +428,7 @@ export function createBonus() {
   function rollKind(combo: number): Kind {
     const r = Math.random();
     if (r < 0.08 + Math.min(0.07, combo * 0.005)) return "kcoin";
-    if (r < 0.26) return "gem";
+    if (r < (hud.level === 16 ? 0.42 : 0.26)) return "gem";
     return "coin";
   }
 
@@ -441,7 +446,7 @@ export function createBonus() {
   function collect(target: Pickup) {
     if (hud.phase !== "playing") return;
     hud.pickups = hud.pickups.filter((p) => p.id !== target.id);
-    const mult = hud.multiplier;
+    const mult = hud.multiplier * (hud.doubleTime > 0 ? 2 : 1);
     const scored = Math.round(target.value * mult);
     hud.roundScore += scored;
     hud.coinsCollected += target.coins;
@@ -451,6 +456,7 @@ export function createBonus() {
     noteCatch(target.kind, true);
     comboT = 2.2;
     hud.combo += 1;
+    hud.peak = Math.max(hud.peak, hud.combo);
     hud.comboLabel = comboLabel(hud.combo);
     hud.multiplier = multiplierOf(hud.combo);
     const wasFire = hud.onFire;
@@ -524,7 +530,7 @@ export function createBonus() {
   }
 
   function awardOnly(target: Pickup) {
-    const scored = Math.round(target.value * hud.multiplier);
+    const scored = Math.round(target.value * hud.multiplier * (hud.doubleTime > 0 ? 2 : 1));
     hud.roundScore += scored;
     hud.coinsCollected += target.coins;
     hud.catches += 1;
@@ -534,8 +540,16 @@ export function createBonus() {
     float(target.x, target.y, `+${scored}`, "fire");
   }
 
-  function usePower(kind: "laser" | "nuke") {
-    if (hud.phase !== "playing") return;
+  function usePower(kind: "freeze" | "double" | "laser" | "nuke") {
+    if (hud.phase !== "playing" || nukeArm) return;
+    if (kind === "freeze" && hud.peak >= 10 && hud.freezeTime === 0) {
+      hud.freezeTime = 4;
+      float(50, 42, "FROZEN", "purple");
+    }
+    if (kind === "double" && hud.peak >= 20 && hud.doubleTime === 0) {
+      hud.doubleTime = 8;
+      float(50, 42, "2× POINTS", "fire");
+    }
     if (kind === "laser" && hud.laserReady && !laserUsed) {
       hud.laserReady = false;
       fireLaser();
@@ -570,7 +584,7 @@ export function createBonus() {
     hud.shake = 1;
     hud.power = "nuke";
     powerT = 0.9;
-    nukeArm = true;
+    nukeArm = hud.level !== 16;
     float(50, 34, "NUKE", "fire");
     burst(50, 50, 48, 40);
     cue("nuke");
@@ -581,7 +595,9 @@ export function createBonus() {
     pose("win", 99);
     hud.pickups = [];
     hud.totalCoins += hud.coinsCollected;
-    hud.stageCleared = forced || hud.roundScore >= hud.stageNeed;
+    hud.stageCleared = hud.level === 16
+      ? hud.hitGem >= 12 && hud.roundScore >= hud.stageNeed
+      : forced || hud.roundScore >= hud.stageNeed;
     hud.finale = hud.stageCleared && hud.level >= STAGES.length;
     const nextStage = hud.stageCleared && hud.level < STAGES.length ? hud.level + 1 : hud.level;
     const gained = hud.stageCleared
@@ -637,6 +653,7 @@ export function createBonus() {
     hud.familyGain = 0;
     hud.totalCoins = s.totalCoins;
     hud.level = s.stage;
+    hud.freezeTime = hud.doubleTime = hud.peak = 0;
     hud.catches = 0;
     hud.hitHeart = 0;
     hud.missHeart = 0;
@@ -720,6 +737,7 @@ export function createBonus() {
 
   function step(dt: number) {
     cues.length = 0;
+    if (hud.phase === "paused") return cues;
     if (powerT > 0) {
       powerT -= dt;
       if (powerT <= 0) {
@@ -754,6 +772,9 @@ export function createBonus() {
       return cues;
     }
 
+    const frozen = hud.freezeTime > 0;
+    if (frozen) hud.freezeTime = hud.freezeTime > dt ? hud.freezeTime - dt : -1;
+    if (hud.doubleTime > 0) hud.doubleTime = hud.doubleTime > dt ? hud.doubleTime - dt : -1;
     elapsed += dt;
     hud.timeLeft = Math.max(0, duration - elapsed);
     if (hud.timeLeft <= 0) {
@@ -762,7 +783,7 @@ export function createBonus() {
       return cues;
     }
 
-    comboT -= dt;
+    if (!frozen) comboT -= dt;
     if (comboT <= 0 && hud.combo > 0) {
       hud.combo = Math.max(0, hud.combo - 1);
       comboT = 0.55;
@@ -832,6 +853,7 @@ export function createBonus() {
     hud.novaFrame = Math.floor(hud.anim * (hud.novaPose === "cheer" ? 10 : 8)) % 12;
 
     for (const p of hud.pickups) {
+      if (frozen) continue;
       p.life -= dt;
       p.bob += dt * 6;
       if (p.fromStan && (p.z ?? 0) < 1) {

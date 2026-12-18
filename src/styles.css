@@ -1881,3 +1881,35 @@ button:focus-visible { outline: 3px solid #b897ff; outline-offset: 3px; }
  .arcade-rotate h2 { font-size: 22px; font-weight: 700; }
  .arcade-rotate p { max-width: 300px; font-size: 14px; }
 }
+
+/* Edge-to-edge arcade layout */
+.shell, .shell .phone { width:100%; height:100dvh; min-height:0; max-height:none; overflow:hidden }
+.phone .field { inset:0 }
+.phone .arcade-rotate { display:none }
+.phone .panel { max-width:460px; margin-inline:auto }
+.phone .love-top { justify-content:space-between; padding-inline: max(8px,env(safe-area-inset-left)) max(8px,env(safe-area-inset-right)) }
+.phone .stage-title { margin-top:0; font-size:clamp(16px,2.6vh,25px); text-shadow:0 2px 6px #280a37 }
+.goal-chip { position:relative; align-self:center; margin-top:5px; z-index:8; border:1px solid #ffffff60; background:#230d3fdb; color:white; font-weight:800; border-radius:30px; padding:4px 14px; font-size:14px; pointer-events:none }
+.goal-chip span { color:#89faff; margin-left:10px }
+.phone .score-card,.phone .bonus-card { width:min(96%,480px); align-self:center; pointer-events:none }
+.phone .family-row { display:none }
+.phone .power-rail { top:50%; transform:translateY(-50%); right:max(10px,env(safe-area-inset-right)); gap:14px }
+.power-rail .power-icon { position:relative; border-radius:50%; background:#281039e8; opacity:.86; color:#ffde95; border-color:#ffc18b; font-size:19px; font-weight:900 }
+.power-rail .freeze { color:#a1f6ff; border-color:currentColor }
+.power-rail .double { color:#ff99d6; border-color:currentColor }
+.power-rail .laser { color:#ffef7d; border-color:currentColor }
+.power-rail small { position:absolute; bottom:-7px; font-size:11px; line-height:15px; padding:0 5px; border-radius:10px; background:#210e39; color:white }
+.power-rail .is-on { opacity:1; box-shadow:0 0 18px currentColor; background:#4c235a }
+.phone.garden .phone-bg { filter:hue-rotate(75deg) brightness(.65) saturate(1.6) }
+.garden .field { background:radial-gradient(circle at 73% 26%,#fff9df 0 4vmin,#adf6ff88 4.2vmin,transparent 17vmin),radial-gradient(ellipse at 20% 0,#8e5eff88,transparent 60%),linear-gradient(0deg,#007b9677,transparent 50%) }
+.phone.frozen .field { box-shadow:inset 0 0 45px #65efff }
+.phone.doubled .goal-chip { background:#972464; box-shadow:0 0 16px #ff86cd }
+@media(max-height:600px){
+ .phone .bonus-card,.phone .arcade-notice,.phone .meter-sub {display:none}
+ .phone .score-card {margin-top:auto}
+ .phone .power-rail {gap:9px; top:54%}
+ .power-rail .power-icon {height:42px;width:42px}
+ .phone .stage-title {position:absolute;top:7px;left:50%;transform:translateX(-50%);margin:0;white-space:nowrap}
+ .goal-chip {position:absolute;top:25px;font-size:12px}
+}
+@media(prefers-reduced-motion:reduce){.power-rail .is-on{animation:none}}

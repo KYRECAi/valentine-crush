@@ -58,7 +58,7 @@ function migrate(raw: Partial<SaveData>): SaveData {
   const bgSeed = typeof raw.bgSeed === "number" ? raw.bgSeed : 0;
   const fromHearts = 1 + Math.floor(totalCoins / 25);
   const stage = typeof raw.stage === "number"
-    ? Math.min(15, Math.max(1, Math.floor(raw.stage)))
+    ? Math.min(16, Math.max(1, Math.floor(raw.stage)))
     : Math.min(15, Math.max(1, fromHearts));
   const fallback = defaults.names;
   const names = Array.isArray(raw.names) && raw.names.length === 4

@@ -1,5 +1,7 @@
+import { emitArcade, listenForPause, newRunId } from "@/game/guardian-bridge";
 import { useEffect, useRef, useState, type PointerEvent } from "react";
 import {
+  Snowflake, Zap, Orbit,
   ChevronLeft,
   Gift,
   Heart,
@@ -86,7 +88,7 @@ const emptyHud = (): Hud => ({
   phase: "title",
   timeLeft: ROUND_TIME,
   coinsCollected: 0,
-  familyPoints: 2450,
+  familyPoints: 0,
   familyGain: 0,
   totalCoins: 0,
   level: 1,
@@ -102,14 +104,14 @@ const emptyHud = (): Hud => ({
   finale: false,
   combo: 0,
   comboLabel: "Ready",
-  streak: 7,
+  streak: 0,
   multiplier: 1,
   onFire: false,
-  teamScore: 1250,
-  bestTeam: 2800,
+  teamScore: 0,
+  bestTeam: 0,
   bonusTaps: 0,
   pose: "idle",
-  familySaved: 42,
+  familySaved: 0,
   line: BANKS.ready[0],
   shake: 0,
   highScore: 0,
@@ -123,6 +125,7 @@ const emptyHud = (): Hud => ({
   sparks: [],
   flash: 0,
   power: null,
+  freezeTime: 0, doubleTime: 0, peak: 0,
   laserReady: false,
   nukeReady: false,
   stanPose: "idle",
@@ -135,6 +138,7 @@ const emptyHud = (): Hud => ({
 
 export function BonusView() {
   const gameRef = useRef<ReturnType<typeof createBonus> | null>(null);
+  const runRef = useRef("");
   const audioRef = useRef<ReturnType<typeof createAudio> | null>(null);
   const fieldRef = useRef<HTMLDivElement>(null);
   const voiceOffRef = useRef(false);
@@ -181,6 +185,7 @@ export function BonusView() {
 
   useEffect(() => {
     const game = createBonus();
+    const detachPause = listenForPause("valentine", () => { game.pause(); audio.stopMusic(); silence(); });
     const audio = createAudio();
     gameRef.current = game;
     audioRef.current = audio;
@@ -233,6 +238,12 @@ export function BonusView() {
       if (acc > STEP) acc = 0;
       if (cues.length) applyCues(cues, audio, voiceOffRef.current, game.hud.line);
       const phase = game.hud.phase;
+      if (phase === "results" && lastPhase !== "results") {
+        emitArcade("valentine", "result", {
+          run: runRef.current, score: game.hud.roundScore, coins: game.hud.coinsCollected,
+          level: game.hud.level, cleared: game.hud.stageCleared,
+        });
+      }
       if (phase !== lastPhase || now - painted > 32) {
         lastPhase = phase;
         painted = now;
@@ -249,15 +260,18 @@ export function BonusView() {
     const vis = () => {
       if (document.hidden) {
         game.pause();
+        audio.stopMusic();
         silence();
       } else {
         audio.unlock();
       }
     };
+    emitArcade("valentine", "ready");
     document.addEventListener("visibilitychange", vis);
 
     return () => {
       motion.removeEventListener("change", applyMotion);
+      detachPause();
       cancelAnimationFrame(raf);
       document.removeEventListener("visibilitychange", vis);
       silence();
@@ -265,11 +279,17 @@ export function BonusView() {
     };
   }, []);
 
+  useEffect(() => {
+    if (hud.phase === "playing" && musicOn) audioRef.current?.startMusic();
+    else audioRef.current?.stopMusic();
+  }, [hud.phase, musicOn]);
+
   function begin() {
     const audio = audioRef.current;
     audio?.unlock();
     audio?.setMusicOn(musicOn);
     if (musicOn) audio?.startMusic();
+    runRef.current = newRunId();
     gameRef.current?.start();
     speak("start", !voiceOn, gameRef.current?.hud.line ?? undefined);
   }
@@ -279,6 +299,7 @@ export function BonusView() {
     audio?.unlock();
     audio?.setMusicOn(musicOn);
     if (musicOn) audio?.startMusic();
+    runRef.current = newRunId();
     gameRef.current?.startOver();
     speak("start", !voiceOn, gameRef.current?.hud.line ?? undefined);
   }
@@ -333,7 +354,7 @@ export function BonusView() {
   return (
     <div className={`shell${reducedMotion ? " reduced-motion" : ""}`}>
       <div
-        className={`phone${hud.onFire ? " is-fire" : ""}${hud.bonusHit ? " is-bonus" : ""}${playing && hud.combo >= 5 ? " is-hot" : ""}`}
+        className={`phone${hud.level === 16 ? " garden" : ""}${hud.freezeTime > 0 ? " frozen" : ""}${hud.doubleTime > 0 ? " doubled" : ""}${hud.onFire ? " is-fire" : ""}${hud.bonusHit ? " is-bonus" : ""}${playing && hud.combo >= 5 ? " is-hot" : ""}`}
         style={{ transform: `translate(${sx}px, ${sy}px)` }}
       >
         {hud.phase !== "title" && (
@@ -367,6 +388,8 @@ export function BonusView() {
           </button>
         )}
         <div className="phone-wash" />
+        <div className="arcade-rotate" role="status"><h2>Turn your phone upright</h2><p>Your game is paused. Use portrait mode to play.</p></div>
+        <p className="arcade-notice">Arcade play · game points only</p>
 
         <header className="love-top">
           <button
@@ -425,7 +448,7 @@ export function BonusView() {
           }}>{reducedMotion ? "Enable effects" : "Reduce motion"}</button>
         </div>
         <p className="keyboard-help">Tab to controls · Enter/Space to catch · P or Escape to pause/resume</p>
-        <p className="level-progress" aria-live="polite">Stage {hud.level} of 15. Score {fmt(hud.stageNeed)} points to pass.</p>
+        {playing && <div className="goal-chip">{fmt(hud.roundScore)} / {fmt(hud.stageNeed)} {hud.level === 16 && <span>◆ {hud.hitGem}/12</span>}</div>}
 
         <div
           ref={fieldRef}
@@ -540,31 +563,19 @@ export function BonusView() {
           })}
 
           {playing && (
-            <div className="power-rail">
-              <button
-                type="button"
-                className={`power-icon laser${hud.laserReady ? " is-on" : ""}`}
-                disabled={!hud.laserReady}
-                aria-label="Laser special"
-                onPointerDown={(e) => {
-                  e.stopPropagation();
-                  gameRef.current?.usePower("laser");
-                }}
-              >
-                <i />
-              </button>
-              <button
-                type="button"
-                className={`power-icon nuke${hud.nukeReady ? " is-on" : ""}`}
-                disabled={!hud.nukeReady}
-                aria-label="Nuke special"
-                onPointerDown={(e) => {
-                  e.stopPropagation();
-                  gameRef.current?.usePower("nuke");
-                }}
-              >
-                <i />
-              </button>
+            <div className="power-rail" onPointerDown={e => e.stopPropagation()}>
+              {([
+                ["freeze", "Freeze for 4 seconds", 10, hud.peak >= 10 && hud.freezeTime === 0, hud.freezeTime, <Snowflake />],
+                ["double", "Double points for 8 seconds", 20, hud.peak >= 20 && hud.doubleTime === 0, hud.doubleTime, <b>2×</b>],
+                ["laser", "Laser sweep", 30, hud.laserReady, 0, <Zap />],
+                ["nuke", hud.level === 16 ? "Clear the field for 800 points" : "Clear the stage", 50, hud.nukeReady, 0, <Orbit />],
+              ] as const).map(([kind, label, need, ready, timer, icon]) => (
+                <button key={kind} type="button" className={`power-icon ${kind}${ready ? " is-on" : ""}`}
+                  disabled={!ready} aria-label={label} title={label}
+                  onClick={() => gameRef.current?.usePower(kind)}>
+                  {icon}<small>{timer > 0 ? Math.ceil(timer)+"s" : ready ? "GO" : hud.peak >= need ? "✓" : "×"+need}</small>
+                </button>
+              ))}
             </div>
           )}
         </div>
@@ -575,7 +586,7 @@ export function BonusView() {
         >
           <img src={ART.coin} alt="" className="bonus-heart" />
           <div className="bonus-copy">
-            <p>{hud.phase === "title" ? "Tap to start" : `Collect ${BONUS_GOAL} hearts for family bonus`}</p>
+            <p>{hud.phase === "title" ? "Tap to start" : `Collect ${BONUS_GOAL} hearts for arcade bonus`}</p>
             <div className="track">
               <div className="fill" style={{ width: `${bonusPct}%` }} />
             </div>
@@ -599,11 +610,11 @@ export function BonusView() {
               </p>
               <p className="meter-val tabular">{hud.combo}</p>
               <p className="meter-sub good">
-                {hud.nukeReady ? "Nuke ready" : hud.laserReady ? "Laser ready" : hud.combo >= 30 ? `${Math.max(0, 50 - hud.combo)} to nuke` : `${Math.max(0, 30 - hud.combo)} to laser`}
+                {hud.doubleTime > 0 ? "Double points" : hud.freezeTime > 0 ? "Frozen" : "Best ×" + hud.peak}
               </p>
             </div>
             <div className="meter">
-              <p className="meter-kicker">Family Love Meter</p>
+              <p className="meter-kicker">Heart meter</p>
               <div className="love-meter">
                 <span style={{ width: `${lovePct}%` }} />
               </div>
@@ -616,7 +627,7 @@ export function BonusView() {
                 <img src={mate.img} alt="" />
                 <figcaption>
                   <b>{mate.name}</b>
-                  <span className="tabular">{fmt(mate.pts)}</span>
+                  <span>Game team</span>
                 </figcaption>
               </figure>
             ))}
@@ -631,7 +642,7 @@ export function BonusView() {
                 <h2>We'll hold this with you.</h2>
                 <p className="lede">{clock(hud.timeLeft)} left on the clock.</p>
                 <div className="actions">
-                  <button ref={resumeRef} type="button" className="btn-primary" onClick={() => gameRef.current?.resume()}>
+                  <button ref={resumeRef} type="button" className="btn-primary" onClick={() => { audioRef.current?.unlock(); if (musicOn) audioRef.current?.startMusic(); gameRef.current?.resume(); }}>
                     Resume
                   </button>
                   <button type="button" className="btn-ghost" onClick={begin}>
@@ -685,10 +696,10 @@ export function BonusView() {
               <div className="panel">
                 {hud.finale ? (
                   <>
-                    <p className="eyebrow">Level 15 cleared</p>
-                    <h2>Valentine Crush</h2>
+                    <p className="eyebrow">Secret world conquered</p>
+                    <h2>Moonlit Garden won!</h2>
                     <p className="result tabular">{fmt(hud.familyPoints)}</p>
-                    <p className="lede">Family points gathered. This round added {fmt(hud.familyGain)}.</p>
+                    <p className="lede">Arcade points gathered. This round added {fmt(hud.familyGain)}.</p>
                   </>
                 ) : nextScene ? (
                   <>
@@ -711,17 +722,17 @@ export function BonusView() {
                       </span>
                     </div>
                     <h2>{nextScene.name}</h2>
-                    <p className="lede">That stage is done. {nextScene.name} is waiting. Score {fmt(nextScene.need)} to pass it.</p>
+                    <p className="lede">{hud.level === 15 ? "Secret world unlocked! Catch 12 diamonds and score 12,000 points. Nuke clears the field only." : `Score ${fmt(nextScene.need)} to pass.`}</p>
                   </>
                 ) : (
                   <>
-                    <p className="eyebrow">{hud.power === "nuke" ? "Nuke cleared the stage" : hud.bonusHit ? "Family bonus unlocked" : "Round done."}</p>
+                    <p className="eyebrow">{hud.power === "nuke" ? "Nuke cleared the stage" : hud.bonusHit ? "Arcade bonus unlocked" : "Round done."}</p>
                     <h2>{hud.stageCleared ? "Stage cleared." : "Not this time."}</h2>
                     <p className="result tabular">{fmt(hud.roundScore)}</p>
                     <p className="lede">
                       {hud.stageCleared
-                        ? `Stage cleared. +${fmt(hud.familyGain)} family points. Miss the stage and that payout is gone.`
-                        : `No family points. Clear the stage to bank them. This one needs ${fmt(hud.stageNeed)}.`}
+                        ? `Stage cleared. +${fmt(hud.familyGain)} game points. Miss the stage and that payout is gone.`
+                        : hud.level === 16 ? `You caught ${hud.hitGem}/12 diamonds and scored ${fmt(hud.roundScore)}/12,000. Try again!` : `No game points. Clear the stage to bank them. This one needs ${fmt(hud.stageNeed)}.`}
                     </p>
                   </>
                 )}
@@ -743,8 +754,8 @@ export function BonusView() {
           <div className="settings-veil" role="dialog" aria-label="Settings">
             <div className="panel">
               <p className="eyebrow">Settings</p>
-              <h2>Stage {hud.level} of 15</h2>
-              <p className="lede">{scene.name}. Score {fmt(scene.need)} points to pass. Ninety seconds. Streak 30 is a laser. Streak 50 is a nuke and it clears the stage.</p>
+              <h2>{hud.level === 16 ? "Secret world" : "Stage " + hud.level + " of 15"}</h2>
+              <p className="lede">{scene.name}. Score {fmt(scene.need)} points to pass. Freeze at ×10, double points at ×20, Laser at ×30 and Nuke at ×50. {hud.level === 16 ? "Catch 12 diamonds too. Nuke only clears the field here." : "Nuke clears the stage."}</p>
               <div className="name-edit">
                 {family.map((mate, i) => (
                   <label key={mate.img}>
@@ -763,7 +774,7 @@ export function BonusView() {
                   </label>
                 ))}
               </div>
-              <p className="best">One picture per stage. Fifteen stages, then it stops. Your stage stays on this device until you start again.</p>
+              <p className="best">Beat all 15 stages to discover a secret world. Your stage stays on this device until you start again.</p>
               {confirmReset ? (
                 <div className="actions">
                   <button
